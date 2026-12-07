@@ -775,3 +775,15 @@ dialog.janela.extra-larga{width:min(1200px,calc(100% - 24px))}
 .ag-bloco.arrastando{z-index:6;cursor:grabbing;box-shadow:0 8px 20px rgba(36,30,27,.28);filter:none;transition:top .06s ease}
 body.ag-arrastando,body.ag-arrastando *{cursor:grabbing!important;user-select:none}
 .ag-dica{flex-basis:100%;color:var(--tinta-fraca)}
+/* Check de atividade feita na Agenda */
+.ag-bloco{padding-right:28px}
+.ag-bloco:focus-visible{outline:2px solid var(--vinho);outline-offset:1px}
+.ag-check{position:absolute;top:4px;right:4px;width:20px;height:20px;padding:0;display:grid;place-items:center;border-radius:50%;border:1.5px solid currentColor;background:var(--branco);color:inherit;opacity:.55;cursor:pointer}
+.ag-check .icone{width:12px;height:12px;opacity:0}
+.ag-check:hover{opacity:1}
+.ag-check:hover .icone{opacity:.5}
+.ag-bloco.curto .ag-check{top:50%;margin-top:-10px}
+.ag-bloco.feito strong,.ag-bloco.feito small{opacity:.55}
+.ag-bloco.feito strong{text-decoration:line-through}
+.ag-bloco.feito .ag-check{opacity:1;background:var(--verde);border-color:var(--verde);color:var(--branco)}
+.ag-bloco.feito .ag-check .icone{opacity:1}

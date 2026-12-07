@@ -25,6 +25,9 @@ create table if not exists public.agenda (
   exemplo      boolean not null default false,
   check (hora_fim > hora_inicio)
 );
+-- Os dias em que você deu check na atividade (cada dia é marcado separado)
+alter table public.agenda add column if not exists feitos date[] not null default '{}';
+
 create index if not exists agenda_data_idx on public.agenda (data);
 
 -- A tranca: só você, logada, lê e escreve. Ninguém de fora vê nada.

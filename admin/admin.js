@@ -158,7 +158,7 @@
     email_envios: ["id", "data", "email", "assunto", "status", "erro", "resend_id", "canal", "marca_id"],
     email_optout: ["email", "data", "motivo"],
     roteiros: ["id", "criado_em", "rede", "quadro", "titulo", "data", "status", "formato", "roteiro", "legenda", "link", "exemplo"],
-    agenda: ["id", "criado_em", "titulo", "categoria", "dias", "data", "hora_inicio", "hora_fim", "pulos", "obs", "exemplo"]
+    agenda: ["id", "criado_em", "titulo", "categoria", "dias", "data", "hora_inicio", "hora_fim", "pulos", "feitos", "obs", "exemplo"]
   };
   var faltando = {};        // campos que não existem, por tabela
   var tabelaFalta = {};     // tabelas que não existem
@@ -3780,6 +3780,29 @@
   function segundaDe(iso) { return somarDias(iso, -diaSemanaDe(iso)); }
   function horaTxt(h) { return doisDigitos(h) + "h"; }
   function listaDias(a) { return (Array.isArray(a.dias) ? a.dias : []).map(Number).filter(function (n) { return n >= 0 && n <= 6; }); }
+  function listaFeitos(a) { return (Array.isArray(a.feitos) ? a.feitos : []).map(function (p) { return String(p).slice(0, 10); }); }
+  function feitoEm(a, iso) { return listaFeitos(a).indexOf(iso) >= 0; }
+
+  // Marca ou desmarca o check de uma atividade só naquele dia
+  function marcarFeitoAg(a, iso) {
+    if (!a) return;
+    if (faltando.agenda && faltando.agenda.feitos) {
+      avisoRapido("Para guardar os checks, rode no Supabase a linha nova do arquivo agenda.sql.", true);
+      return;
+    }
+    var antes = listaFeitos(a);
+    var vaiMarcar = antes.indexOf(iso) < 0;
+    var depois = vaiMarcar ? antes.concat([iso]) : antes.filter(function (d) { return d !== iso; });
+    a.feitos = depois;
+    redesenhar();
+    gravar("agenda", { feitos: depois }, a.id).then(function (linha) {
+      trocarNaLista(dados.agenda, linha);
+      if (vaiMarcar) avisoRapido("Feito! " + (a.titulo || ""));
+    }).catch(function (e) {
+      a.feitos = antes; redesenhar();
+      avisoRapido(traduzirErro(e), true);
+    });
+  }
   function listaPulos(a) { return (Array.isArray(a.pulos) ? a.pulos : []).map(function (p) { return String(p).slice(0, 10); }); }
   function ehRotina(a) { return listaDias(a).length > 0; }
   function nomeCategoria(c) { return (CATEGORIAS_AG.filter(function (x) { return x[0] === c; })[0] || ["", "Rotina"])[1]; }
@@ -3907,6 +3930,8 @@
       if (item) { abrirItemCal(item.getAttribute("data-fonte"), item.getAttribute("data-id")); return; }
       var cab = e.target.closest("[data-ir-dia]");
       if (cab) { estadoAg.modo = "dia"; estadoAg.ref = cab.getAttribute("data-ir-dia"); redesenhar(); return; }
+      var chk = e.target.closest(".ag-check");
+      if (chk) { var bc = chk.closest(".ag-bloco"); marcarFeitoAg(acharPorId(dados.agenda, bc.getAttribute("data-id")), bc.getAttribute("data-data")); return; }
       var bloco = e.target.closest(".ag-bloco");
       if (bloco) { abrirCompromisso(acharPorId(dados.agenda, bloco.getAttribute("data-id")), bloco.getAttribute("data-data")); return; }
       var col = e.target.closest(".ag-col");
@@ -3915,6 +3940,13 @@
         var y = e.clientY - col.getBoundingClientRect().top;
         var hora = Math.min(23, ini + Math.max(0, Math.floor(y / ALTURA_HORA)));
         formularioAgenda(null, { data: col.getAttribute("data-data"), hora: hora });
+      }
+    });
+
+    painel.querySelector(".ag-caixa").addEventListener("keydown", function (e) {
+      if ((e.key === "Enter" || e.key === " ") && e.target.classList && e.target.classList.contains("ag-bloco")) {
+        e.preventDefault();
+        abrirCompromisso(acharPorId(dados.agenda, e.target.getAttribute("data-id")), e.target.getAttribute("data-data"));
       }
     });
 
@@ -3941,12 +3973,13 @@
       var blocos = emFaixas(agendaDoDia(iso)).map(function (o) {
         var a = o.a, h1 = Math.max(ini, numero(a.hora_inicio)), h2 = Math.min(fim, numero(a.hora_fim));
         if (h2 <= h1) return "";
-        var curto = h2 - h1 === 1;
-        return '<button type="button" class="ag-bloco ag-' + esc(a.categoria || "rotina") + (curto ? " curto" : "") + '" data-id="' + esc(a.id) + '" data-data="' + iso + '" ' +
+        var curto = h2 - h1 === 1, feito = feitoEm(a, iso);
+        return '<div role="button" tabindex="0" class="ag-bloco ag-' + esc(a.categoria || "rotina") + (curto ? " curto" : "") + (feito ? " feito" : "") + '" data-id="' + esc(a.id) + '" data-data="' + iso + '" ' +
           'style="top:' + ((h1 - ini) * ALTURA_HORA + 1) + "px;height:" + ((h2 - h1) * ALTURA_HORA - 3) + "px;left:calc(" + (o.faixa * 100 / o.total) + "% + 2px);width:calc(" + (100 / o.total) + '% - 4px)" ' +
-          'title="' + esc(a.titulo + ", " + horaTxt(a.hora_inicio) + " às " + horaTxt(a.hora_fim)) + '">' +
+          'title="' + esc(a.titulo + ", " + horaTxt(a.hora_inicio) + " às " + horaTxt(a.hora_fim) + (feito ? " (feito)" : "")) + '">' +
           "<strong>" + (ehRotina(a) ? icone("repetir", "ag-rep") : "") + esc(a.titulo || "(sem nome)") + "</strong>" +
-          "<small>" + horaTxt(a.hora_inicio) + " às " + horaTxt(a.hora_fim) + "</small></button>";
+          "<small>" + horaTxt(a.hora_inicio) + " às " + horaTxt(a.hora_fim) + "</small>" +
+          '<button type="button" class="ag-check" aria-pressed="' + feito + '" aria-label="' + (feito ? "Desmarcar " : "Marcar como feito: ") + esc(a.titulo || "") + '" title="' + (feito ? "Feito. Clique para desmarcar" : "Marcar como feito") + '">' + icone("ok") + "</button></div>";
       }).join("");
       var linhaAgora = ehHoje && minutos >= ini * 60 && minutos < fim * 60
         ? '<i class="ag-agora" style="top:' + Math.round((minutos - ini * 60) * ALTURA_HORA / 60) + 'px" aria-hidden="true"></i>' : "";
@@ -3995,6 +4028,7 @@
     var caixa = painel.querySelector(".ag-caixa");
     if (!caixa || !caixa.querySelector(".ag-col")) return;
     caixa.addEventListener("pointerdown", function (e) {
+      if (e.target.closest(".ag-check")) return;
       var bloco = e.target.closest(".ag-bloco");
       if (!bloco || e.button !== 0) return;
       var a = acharPorId(dados.agenda, bloco.getAttribute("data-id"));
