@@ -28,6 +28,12 @@ create table if not exists public.agenda (
 -- Os dias em que você deu check na atividade (cada dia é marcado separado)
 alter table public.agenda add column if not exists feitos date[] not null default '{}';
 
+-- Hora com minutos (ex: 07:30). Na primeira vez, copia as horas cheias que já existiam.
+alter table public.agenda add column if not exists inicio time;
+alter table public.agenda add column if not exists fim time;
+update public.agenda set inicio = (hora_inicio || ':00')::time where inicio is null;
+update public.agenda set fim = (hora_fim || ':00')::time where fim is null;
+
 create index if not exists agenda_data_idx on public.agenda (data);
 
 -- A tranca: só você, logada, lê e escreve. Ninguém de fora vê nada.

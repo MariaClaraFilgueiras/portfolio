@@ -158,7 +158,7 @@
     email_envios: ["id", "data", "email", "assunto", "status", "erro", "resend_id", "canal", "marca_id"],
     email_optout: ["email", "data", "motivo"],
     roteiros: ["id", "criado_em", "rede", "quadro", "titulo", "data", "status", "formato", "roteiro", "legenda", "link", "exemplo"],
-    agenda: ["id", "criado_em", "titulo", "categoria", "dias", "data", "hora_inicio", "hora_fim", "pulos", "feitos", "obs", "exemplo"]
+    agenda: ["id", "criado_em", "titulo", "categoria", "dias", "data", "hora_inicio", "hora_fim", "inicio", "fim", "pulos", "feitos", "obs", "exemplo"]
   };
   var faltando = {};        // campos que não existem, por tabela
   var tabelaFalta = {};     // tabelas que não existem
@@ -3778,7 +3778,22 @@
 
   function diaSemanaDe(iso) { return (dataDe(iso).getDay() + 6) % 7; }
   function segundaDe(iso) { return somarDias(iso, -diaSemanaDe(iso)); }
-  function horaTxt(h) { return doisDigitos(h) + "h"; }
+  // Horas guardadas como número: 7.5 = 07h30
+  function horaTxt(h) {
+    var m = Math.round(numero(h) * 60) % 1440;
+    return doisDigitos(Math.floor(m / 60)) + "h" + (m % 60 ? doisDigitos(m % 60) : "");
+  }
+  function deHora(t) { var p = String(t || "").split(":"); return numero(p[0]) + numero(p[1]) / 60; }
+  function paraHora(h) { var m = Math.round(numero(h) * 60); return doisDigitos(Math.floor(m / 60)) + ":" + doisDigitos(m % 60); }
+  function iniAg(a) { return a.inicio ? deHora(a.inicio) : numero(a.hora_inicio); }
+  function fimAg(a) {
+    if (a.fim) { var f = deHora(a.fim); return f <= iniAg(a) ? 24 : f; }
+    return numero(a.hora_fim);
+  }
+  // O que vai para o banco: hora com minutos, e as horas cheias para o caso do campo novo ainda não existir
+  function camposHora(ini, fim) {
+    return { inicio: paraHora(ini), fim: paraHora(fim), hora_inicio: Math.min(23, Math.floor(ini)), hora_fim: Math.max(1, Math.ceil(fim)) };
+  }
   function listaDias(a) { return (Array.isArray(a.dias) ? a.dias : []).map(Number).filter(function (n) { return n >= 0 && n <= 6; }); }
   function listaFeitos(a) { return (Array.isArray(a.feitos) ? a.feitos : []).map(function (p) { return String(p).slice(0, 10); }); }
   function feitoEm(a, iso) { return listaFeitos(a).indexOf(iso) >= 0; }
@@ -3825,7 +3840,7 @@
     return dados.agenda.filter(function (a) {
       if (ehRotina(a)) return listaDias(a).indexOf(ds) >= 0 && listaPulos(a).indexOf(iso) < 0;
       return a.data && String(a.data).slice(0, 10) === iso;
-    }).sort(function (a, b) { return (a.hora_inicio - b.hora_inicio) || (a.hora_fim - b.hora_fim); });
+    }).sort(function (a, b) { return (iniAg(a) - iniAg(b)) || (fimAg(a) - fimAg(b)); });
   }
 
   // Quando dois compromissos caem na mesma hora, eles dividem a largura
@@ -3833,13 +3848,13 @@
     var out = [], grupo = null, fimGrupo = -1, fins = [];
     function fechar() { if (grupo) grupo.forEach(function (o) { o.total = fins.length; }); }
     lista.forEach(function (a) {
-      if (!grupo || a.hora_inicio >= fimGrupo) { fechar(); grupo = []; fins = []; fimGrupo = -1; }
+      if (!grupo || iniAg(a) >= fimGrupo) { fechar(); grupo = []; fins = []; fimGrupo = -1; }
       var f = 0;
-      while (fins[f] != null && fins[f] > a.hora_inicio) f++;
-      fins[f] = a.hora_fim;
+      while (fins[f] != null && fins[f] > iniAg(a)) f++;
+      fins[f] = fimAg(a);
       var o = { a: a, faixa: f };
       grupo.push(o); out.push(o);
-      fimGrupo = Math.max(fimGrupo, a.hora_fim);
+      fimGrupo = Math.max(fimGrupo, fimAg(a));
     });
     fechar();
     return out;
@@ -3848,7 +3863,7 @@
   function horasDaAgenda() {
     // A grade vai das 5h até a meia-noite (começa antes se tiver algo mais cedo)
     var ini = 5;
-    dados.agenda.forEach(function (a) { ini = Math.min(ini, numero(a.hora_inicio)); });
+    dados.agenda.forEach(function (a) { ini = Math.min(ini, Math.floor(iniAg(a))); });
     return [Math.max(0, ini), 24];
   }
 
@@ -3938,7 +3953,7 @@
       if (col) {
         var ini = numero(col.getAttribute("data-ini"));
         var y = e.clientY - col.getBoundingClientRect().top;
-        var hora = Math.min(23, ini + Math.max(0, Math.floor(y / ALTURA_HORA)));
+        var hora = Math.min(23.5, ini + Math.max(0, Math.floor(y / (ALTURA_HORA / 2)) / 2));
         formularioAgenda(null, { data: col.getAttribute("data-data"), hora: hora });
       }
     });
@@ -3971,14 +3986,14 @@
       var doCal = porDataCal[iso] || [];
       cals += '<div class="ag-cal-dia">' + doCal.map(itemCal).join("") + "</div>";
       var blocos = emFaixas(agendaDoDia(iso)).map(function (o) {
-        var a = o.a, h1 = Math.max(ini, numero(a.hora_inicio)), h2 = Math.min(fim, numero(a.hora_fim));
+        var a = o.a, h1 = Math.max(ini, iniAg(a)), h2 = Math.min(fim, fimAg(a));
         if (h2 <= h1) return "";
-        var curto = h2 - h1 === 1, feito = feitoEm(a, iso);
+        var curto = h2 - h1 <= 1, feito = feitoEm(a, iso);
         return '<div role="button" tabindex="0" class="ag-bloco ag-' + esc(a.categoria || "rotina") + (curto ? " curto" : "") + (feito ? " feito" : "") + '" data-id="' + esc(a.id) + '" data-data="' + iso + '" ' +
-          'style="top:' + ((h1 - ini) * ALTURA_HORA + 1) + "px;height:" + ((h2 - h1) * ALTURA_HORA - 3) + "px;left:calc(" + (o.faixa * 100 / o.total) + "% + 2px);width:calc(" + (100 / o.total) + '% - 4px)" ' +
-          'title="' + esc(a.titulo + ", " + horaTxt(a.hora_inicio) + " às " + horaTxt(a.hora_fim) + (feito ? " (feito)" : "")) + '">' +
+          'style="top:' + ((h1 - ini) * ALTURA_HORA + 1) + "px;height:" + Math.max(18, (h2 - h1) * ALTURA_HORA - 3) + "px;left:calc(" + (o.faixa * 100 / o.total) + "% + 2px);width:calc(" + (100 / o.total) + '% - 4px)" ' +
+          'title="' + esc(a.titulo + ", " + horaTxt(iniAg(a)) + " às " + horaTxt(fimAg(a)) + (feito ? " (feito)" : "")) + '">' +
           "<strong>" + (ehRotina(a) ? icone("repetir", "ag-rep") : "") + esc(a.titulo || "(sem nome)") + "</strong>" +
-          "<small>" + horaTxt(a.hora_inicio) + " às " + horaTxt(a.hora_fim) + "</small>" +
+          "<small>" + horaTxt(iniAg(a)) + " às " + horaTxt(fimAg(a)) + "</small>" +
           '<button type="button" class="ag-check" aria-pressed="' + feito + '" aria-label="' + (feito ? "Desmarcar " : "Marcar como feito: ") + esc(a.titulo || "") + '" title="' + (feito ? "Feito. Clique para desmarcar" : "Marcar como feito") + '">' + icone("ok") + "</button></div>";
       }).join("");
       var linhaAgora = ehHoje && minutos >= ini * 60 && minutos < fim * 60
@@ -4007,7 +4022,7 @@
       var d = new Date(inicio.getFullYear(), inicio.getMonth(), inicio.getDate() + i);
       var iso = isoDe(d), fora = d.getMonth() !== mes.getMonth();
       var doDia = agendaDoDia(iso), doCal = porDataCal[iso] || [];
-      var bolinhas = doDia.map(function (a) { return '<i class="ag-' + esc(a.categoria || "rotina") + '" title="' + esc(horaTxt(a.hora_inicio) + " " + a.titulo) + '"></i>'; }).join("");
+      var bolinhas = doDia.map(function (a) { return '<i class="ag-' + esc(a.categoria || "rotina") + '" title="' + esc(horaTxt(iniAg(a)) + " " + a.titulo) + '"></i>'; }).join("");
       var sobra = doCal.length - 2;
       celulas += '<div class="cal-dia ag-mes-dia' + (fora ? " fora" : "") + (iso === hoje ? " hoje" : "") + '" data-ir-dia="' + iso + '" title="Ver este dia">' +
         '<span class="cal-num">' + d.getDate() + "</span>" +
@@ -4036,7 +4051,7 @@
       var r = bloco.getBoundingClientRect();
       arrastoAg = {
         a: a, bloco: bloco, origem: bloco.getAttribute("data-data"), id: e.pointerId,
-        x: e.clientX, y: e.clientY, pegaY: e.clientY - r.top, dur: numero(a.hora_fim) - numero(a.hora_inicio),
+        x: e.clientX, y: e.clientY, pegaY: e.clientY - r.top, dur: fimAg(a) - iniAg(a), orig: iniAg(a),
         toque: e.pointerType !== "mouse", ativo: false, alvo: null, timer: null
       };
       if (arrastoAg.toque) arrastoAg.timer = setTimeout(function () { if (arrastoAg && !arrastoAg.ativo) comecarArrastoAg(); }, 350);
@@ -4070,7 +4085,8 @@
     if (!col) return;
     var ini = numero(col.getAttribute("data-ini"));
     var fimGrade = ini + Math.round(col.offsetHeight / ALTURA_HORA);
-    var hora = ini + Math.round((e.clientY - g.pegaY - col.getBoundingClientRect().top) / ALTURA_HORA);
+    // Anda de 15 em 15 minutos, mantendo os minutos que já tinha
+    var hora = g.orig + Math.round((e.clientY - g.y) / ALTURA_HORA * 4) / 4;
     hora = Math.max(ini, Math.min(hora, fimGrade - g.dur));
     hora = Math.max(0, Math.min(24 - g.dur, hora));
     if (g.bloco.parentNode !== col) col.appendChild(g.bloco);
@@ -4090,15 +4106,15 @@
     if (!g.ativo) return;
     acabouDeArrastar = true;
     setTimeout(function () { acabouDeArrastar = false; }, 80);
-    if (cancelou || !g.alvo || (g.alvo.data === g.origem && g.alvo.hora === numero(g.a.hora_inicio))) { redesenhar(); return; }
+    if (cancelou || !g.alvo || (g.alvo.data === g.origem && Math.abs(g.alvo.hora - g.orig) < 0.01)) { redesenhar(); return; }
     moverCompromisso(g.a, g.origem, g.alvo.data, g.alvo.hora);
   }
   window.addEventListener("pointerup", function (e) { soltarArrastoAg(e, false); });
   window.addEventListener("pointercancel", function (e) { soltarArrastoAg(e, true); });
 
   function moverCompromisso(a, origem, data, hora) {
-    var dur = numero(a.hora_fim) - numero(a.hora_inicio);
-    var horas = { hora_inicio: hora, hora_fim: hora + dur };
+    var dur = fimAg(a) - iniAg(a);
+    var horas = camposHora(hora, hora + dur);
     var quando = diaLongoFmt.format(dataDe(data)) + ", " + horaTxt(hora) + " às " + horaTxt(hora + dur);
     function terminar(p) {
       return p.then(function () { avisoRapido("Movido para " + quando); })
@@ -4106,7 +4122,7 @@
         .then(function () { if (janela.open) janela.close(); redesenhar(); });
     }
     function copiaAvulsa() {
-      return { titulo: a.titulo, categoria: a.categoria || "rotina", obs: a.obs || "", dias: [], data: data, hora_inicio: hora, hora_fim: hora + dur };
+      return Object.assign({ titulo: a.titulo, categoria: a.categoria || "rotina", obs: a.obs || "", dias: [], data: data }, camposHora(hora, hora + dur));
     }
 
     // Compromisso de uma vez só: muda direto
@@ -4148,7 +4164,7 @@
       } else {
         // Este item vale para vários dias: tira só este dia dele e cria um novo para o dia escolhido
         var resto = dias.filter(function (d) { return d !== dO; });
-        var jaTem = resto.indexOf(dN) >= 0 && hora === numero(a.hora_inicio);
+        var jaTem = resto.indexOf(dN) >= 0 && Math.abs(hora - iniAg(a)) < 0.01;
         p = gravar("agenda", { dias: resto }, a.id).then(function (l) {
           trocarNaLista(dados.agenda, l);
           if (jaTem) return null;
@@ -4164,7 +4180,7 @@
   function abrirCompromisso(a, iso) {
     if (!a) return;
     if (!ehRotina(a)) { formularioAgenda(a); return; }
-    var quando = descreverDias(listaDias(a)) + ", das " + horaTxt(a.hora_inicio) + " às " + horaTxt(a.hora_fim);
+    var quando = descreverDias(listaDias(a)) + ", das " + horaTxt(iniAg(a)) + " às " + horaTxt(fimAg(a));
     abrirJanela(cabecaJanela(esc(a.titulo || "(sem nome)")) +
       '<div class="janela-corpo">' +
         '<p class="ag-detalhe"><span class="pilula ag-' + esc(a.categoria || "rotina") + ' sem-bola">' + esc(nomeCategoria(a.categoria)) + "</span> " + icone("repetir", "ag-rep") + esc(quando) + "</p>" +
@@ -4191,14 +4207,14 @@
   // Lista da rotina fixa inteira, para editar com calma
   function janelaRotinaFixa() {
     var rotina = dados.agenda.filter(ehRotina).sort(function (a, b) {
-      return (Math.min.apply(null, listaDias(a)) - Math.min.apply(null, listaDias(b))) || (a.hora_inicio - b.hora_inicio);
+      return (Math.min.apply(null, listaDias(a)) - Math.min.apply(null, listaDias(b))) || (iniAg(a) - iniAg(b));
     });
     abrirJanela(cabecaJanela("Rotina fixa") +
       '<div class="janela-corpo">' +
         '<p class="fraco" style="margin-bottom:12px">Isto se repete sozinho toda semana. Mudando aqui, muda em todas as semanas.</p>' +
         (rotina.length ? '<ul class="lista-simples">' + rotina.map(function (a) {
           return '<li><span class="pilula ag-' + esc(a.categoria || "rotina") + ' sem-bola">' + esc(nomeCategoria(a.categoria)) + "</span>" +
-            '<div class="miolo"><strong>' + esc(a.titulo || "(sem nome)") + "</strong><small>" + esc(descreverDias(listaDias(a))) + ", das " + horaTxt(a.hora_inicio) + " às " + horaTxt(a.hora_fim) + "</small></div>" +
+            '<div class="miolo"><strong>' + esc(a.titulo || "(sem nome)") + "</strong><small>" + esc(descreverDias(listaDias(a))) + ", das " + horaTxt(iniAg(a)) + " às " + horaTxt(fimAg(a)) + "</small></div>" +
             '<button type="button" class="btn-icone" data-editar="' + esc(a.id) + '" aria-label="Editar ' + esc(a.titulo) + '">' + icone("editar") + "</button></li>";
         }).join("") + "</ul>" : '<p class="vazio">Ainda não tem nada na rotina fixa.</p>') +
       "</div>" +
@@ -4216,15 +4232,11 @@
     var rotina = a ? ehRotina(a) : !!padrao.rotina;
     var dataPadrao = padrao.data || hojeISO();
     var dias = a && rotina ? listaDias(a) : [diaSemanaDe(dataPadrao)];
-    var hIni = a ? numero(a.hora_inicio) : (padrao.hora != null ? padrao.hora : 8);
-    var hFim = a ? numero(a.hora_fim) : Math.min(24, hIni + 1);
+    var hIni = a ? iniAg(a) : (padrao.hora != null ? padrao.hora : 8);
+    var hFim = a ? fimAg(a) : Math.min(24, hIni + 1);
     var cat = a ? a.categoria || "rotina" : "rotina";
     var pulos = a ? listaPulos(a) : [];
-    function opcoesHora(de, ate, sel) {
-      var h = "";
-      for (var i = de; i <= ate; i++) h += '<option value="' + i + '"' + (i === sel ? " selected" : "") + ">" + (i === 24 ? "24h (meia-noite)" : horaTxt(i)) + "</option>";
-      return h;
-    }
+    function valorHora(h) { return h >= 24 ? "00:00" : paraHora(h); }
     abrirJanela(
       '<form id="form-agenda" novalidate>' + cabecaJanela(a ? "Editar compromisso" : rotina ? "Adicionar na rotina fixa" : "Novo compromisso") +
       '<div class="janela-corpo">' +
@@ -4241,8 +4253,8 @@
               return '<label class="ag-dia-check"><input type="checkbox" name="dia" value="' + i + '"' + (dias.indexOf(i) >= 0 ? " checked" : "") + "><span>" + CURTO_AG[i] + "</span></label>";
             }).join("") + "</fieldset>" +
           '<div class="campo" id="ag-campo-data"' + (rotina ? " hidden" : "") + '><label for="ag-data">Dia *</label><input id="ag-data" name="data" type="date" value="' + esc(a && a.data ? String(a.data).slice(0, 10) : dataPadrao) + '"></div>' +
-          '<div class="campo"><label for="ag-ini">Começa</label><select id="ag-ini" name="hora_inicio">' + opcoesHora(0, 23, hIni) + "</select></div>" +
-          '<div class="campo"><label for="ag-fim">Termina</label><select id="ag-fim" name="hora_fim">' + opcoesHora(1, 24, hFim) + "</select></div>" +
+          '<div class="campo"><label for="ag-ini">Começa</label><input id="ag-ini" name="hora_inicio" type="time" step="300" value="' + valorHora(hIni) + '"></div>' +
+          '<div class="campo"><label for="ag-fim">Termina</label><input id="ag-fim" name="hora_fim" type="time" step="300" value="' + valorHora(hFim) + '"><small class="fraco">00:00 é meia-noite</small></div>' +
           '<div class="campo inteiro"><label for="ag-obs">Observação</label><textarea id="ag-obs" name="obs" placeholder="opcional">' + esc(a ? a.obs || "" : "") + "</textarea></div>" +
           (pulos.length ? '<div class="campo campo-check inteiro"><input type="checkbox" id="ag-limpar" name="limpar"><label for="ag-limpar">Voltar a ter nos dias que foram tirados (' + esc(pulos.map(function (p) { return dataBR(p).slice(0, 5); }).join(", ")) + ")</label></div>" : "") +
         "</div>" +
@@ -4260,9 +4272,11 @@
       var sim = form.repete.value === "sim";
       $("#ag-dias").hidden = !sim; $("#ag-campo-data").hidden = sim;
     });
+    function lerFim() { if (!form.hora_fim.value) return NaN; var f = deHora(form.hora_fim.value); return f === 0 ? 24 : f; }
     form.hora_inicio.addEventListener("change", function () {
-      var i = numero(form.hora_inicio.value);
-      if (numero(form.hora_fim.value) <= i) form.hora_fim.value = String(i + 1);
+      if (!form.hora_inicio.value) return;
+      var i = deHora(form.hora_inicio.value);
+      if (!(lerFim() > i)) form.hora_fim.value = valorHora(Math.min(24, i + 1));
     });
     form.addEventListener("input", function () { erro(""); });
 
@@ -4274,13 +4288,16 @@
       var escolhidos = $$('input[name="dia"]:checked', form).map(function (c) { return Number(c.value); });
       if (repete && !escolhidos.length) { erro("Marque pelo menos um dia da semana."); return; }
       if (!repete && !form.data.value) { erro("Escolha o dia."); form.data.focus(); return; }
-      var ini = numero(form.hora_inicio.value), fim = numero(form.hora_fim.value);
+      if (!form.hora_inicio.value) { erro("Escolha a hora de começar."); form.hora_inicio.focus(); return; }
+      if (!form.hora_fim.value) { erro("Escolha a hora de terminar."); form.hora_fim.focus(); return; }
+      var ini = deHora(form.hora_inicio.value), fim = lerFim();
       if (fim <= ini) { erro("A hora de terminar precisa ser depois da hora de começar."); return; }
       var val = {
         titulo: titulo, categoria: form.categoria.value,
         dias: repete ? escolhidos : [], data: repete ? null : form.data.value,
-        hora_inicio: ini, hora_fim: fim, obs: form.obs.value.trim()
+        obs: form.obs.value.trim()
       };
+      Object.assign(val, camposHora(ini, fim));
       if (form.limpar && form.limpar.checked) val.pulos = [];
       var botao = $("#ag-salvar");
       botao.disabled = true; botao.textContent = "Salvando...";
